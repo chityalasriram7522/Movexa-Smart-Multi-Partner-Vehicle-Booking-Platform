@@ -1,4 +1,4 @@
-# Movexa — Smart Multi-Partner Vehicle Booking Platform
+# Movexa — Smart Multi-Partner Vehicle Booking Platform  
 
 Movexa is a full-stack, multi-partner vehicle booking web application featuring a two-folder monorepo architecture:
 
