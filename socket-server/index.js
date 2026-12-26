@@ -58,6 +58,7 @@ const connectDB = async () => {
   try {
     await mongoose.connect(process.env.MONGODB_URI, {
       serverSelectionTimeoutMS: 5000,
+      family: 4,
     });
     console.log("Socket server connected to MongoDB");
   } catch (error) {

@@ -74,7 +74,6 @@ export default function PartnerActiveRidePage() {
   } | null>(null);
   const [autoDrive, setAutoDrive] = useState(true);
   const autoDriveRef = useRef(true);
-  const initialRealGpsRef = useRef<{ lat: number; lon: number } | null>(null);
 
   useEffect(() => {
     autoDriveRef.current = autoDrive;
@@ -132,25 +131,11 @@ export default function PartnerActiveRidePage() {
     if (typeof navigator !== "undefined" && "geolocation" in navigator) {
       watchId = navigator.geolocation.watchPosition(
         (pos) => {
+          // Only stream browser/DevTools Sensors GPS when user switches out of Auto-Drive mode
+          if (autoDriveRef.current) return;
+
           const lat = pos.coords.latitude;
           const lon = pos.coords.longitude;
-          if (!initialRealGpsRef.current) {
-            initialRealGpsRef.current = { lat, lon };
-            // Do not snap away from test pickup route on first static desktop GPS reading
-            if (autoDriveRef.current) return;
-          } else {
-            const movedMeters = haversineMeters(
-              [initialRealGpsRef.current.lat, initialRealGpsRef.current.lon],
-              [lat, lon]
-            );
-            // If user changed GPS in Chrome DevTools Sensors or physically moved > 35m, yield to live GPS
-            if (movedMeters > 35 && autoDriveRef.current) {
-              setAutoDrive(false);
-              autoDriveRef.current = false;
-            }
-            if (autoDriveRef.current) return;
-          }
-
           setDriverCoords({ lat, lon });
           socket.emit("driver-location-update", {
             bookingId: booking._id,
@@ -256,7 +241,7 @@ export default function PartnerActiveRidePage() {
         km: Number((baseKm * remaining).toFixed(1)),
         min: Math.max(1, Math.round(baseMin * remaining)),
       });
-    }, 650);
+    }, 550);
 
     return () => clearInterval(interval);
   }, [booking?._id, booking?.bookingStatus, activeRoute, autoDrive]);
@@ -293,8 +278,13 @@ export default function PartnerActiveRidePage() {
       if (autoDriveRef.current && booking.pickupLocation?.coordinates?.length === 2) {
         const [pLon, pLat] = booking.pickupLocation.coordinates;
         setDriverCoords({ lat: pLat, lon: pLon });
+        getSocket().emit("driver-location-update", {
+          bookingId: booking._id,
+          latitude: pLat,
+          longitude: pLon,
+        });
       }
-      setActiveRoute((prev) => (prev?.phase === "started" ? prev : null));
+      setActiveRoute(null);
       setBooking((prev) =>
         prev ? { ...prev, bookingStatus: data.booking.bookingStatus } : prev
       );
@@ -487,7 +477,7 @@ export default function PartnerActiveRidePage() {
             <button
               type="button"
               onClick={() => setAutoDrive((v) => !v)}
-              title="Toggle automatic road driving simulation (pauses automatically if GPS Sensors change)"
+              title="Toggle between Auto-Drive along route and Chrome DevTools Sensors / Live GPS"
               className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
                 autoDrive
                   ? "clay-sage"
@@ -500,7 +490,7 @@ export default function PartnerActiveRidePage() {
                 </>
               ) : (
                 <>
-                  <Play className="h-3 w-3" /> Auto-Drive OFF
+                  <Play className="h-3 w-3" /> Sensors GPS Mode
                 </>
               )}
             </button>

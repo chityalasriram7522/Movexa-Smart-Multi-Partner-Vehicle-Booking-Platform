@@ -496,7 +496,8 @@ export default function UserLiveRidePage() {
 
     const onRideStarted = ({ bookingId: id }: { bookingId: string }) => {
       if (id === bookingId) {
-        setActiveRoute((prev) => (prev?.phase === "started" ? prev : null));
+        hasLiveSocketGpsRef.current = false;
+        setActiveRoute(null);
         setBooking((prev) => {
           if (prev && prev.pickupLocation?.coordinates?.length === 2) {
             const [pLon, pLat] = prev.pickupLocation.coordinates;
