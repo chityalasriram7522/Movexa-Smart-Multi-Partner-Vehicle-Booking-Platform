@@ -27,7 +27,7 @@ import Nav from "@/components/Nav";
 import RideChat from "@/components/RideChat";
 import CompletedScreen from "@/components/CompletedScreen";
 import { getSocket } from "@/lib/socket";
-import { resampleRoute } from "@/lib/routeUtils";
+import { haversineMeters, resampleRoute } from "@/lib/routeUtils";
 
 declare global {
   interface Window {
@@ -171,9 +171,14 @@ export default function UserLiveRidePage() {
     min: number;
   } | null>(null);
   const hasLiveSocketGpsRef = useRef(false);
+  const bookingRef = useRef<RideBookingDetails | null>(null);
   const [destinationReached, setDestinationReached] = useState(false);
   const chimePlayedRef = useRef(false);
   const [settlingPayment, setSettlingPayment] = useState<"cash" | "online" | null>(null);
+
+  useEffect(() => {
+    bookingRef.current = booking;
+  }, [booking]);
 
   const handleSettlePayment = async (method: "cash" | "online") => {
     if (!booking) return;
@@ -464,6 +469,27 @@ export default function UserLiveRidePage() {
     }) => {
       hasLiveSocketGpsRef.current = true;
       setDriverCoords({ lat: latitude, lon: longitude });
+
+      const currentBooking = bookingRef.current;
+      if (!currentBooking) return;
+      const isTrip = currentBooking.bookingStatus === "started";
+      const targetCoords = isTrip
+        ? currentBooking.dropLocation?.coordinates
+        : currentBooking.pickupLocation?.coordinates;
+      if (targetCoords?.length === 2) {
+        const distM = haversineMeters(
+          [latitude, longitude],
+          [targetCoords[1], targetCoords[0]]
+        );
+        if (isTrip && distM <= 35) {
+          setDestinationReached(true);
+          setEtaInfo({ km: 0, min: 0 });
+        } else {
+          const km = Number((distM / 1000).toFixed(1));
+          const min = Math.max(1, Math.round(km * 2.5));
+          setEtaInfo({ km, min });
+        }
+      }
     };
 
     const onRideStarted = ({ bookingId: id }: { bookingId: string }) => {

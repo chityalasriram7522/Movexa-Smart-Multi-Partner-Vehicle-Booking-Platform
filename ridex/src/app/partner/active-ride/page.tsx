@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import axios from "axios";
@@ -17,11 +17,14 @@ import {
   Loader2,
   CheckCircle2,
   XCircle,
+  Play,
+  Pause,
 } from "lucide-react";
 import Nav from "@/components/Nav";
 import RideChat from "@/components/RideChat";
 import CompletedScreen from "@/components/CompletedScreen";
 import { getSocket } from "@/lib/socket";
+import { haversineMeters, resampleRoute } from "@/lib/routeUtils";
 
 const LiveRideMap = dynamic(() => import("@/components/LiveRideMap"), {
   ssr: false,
@@ -62,6 +65,19 @@ export default function PartnerActiveRidePage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [mobileExpanded, setMobileExpanded] = useState(true);
+  const [activeRoute, setActiveRoute] = useState<{
+    phase: "confirmed" | "started";
+    coords: [number, number][];
+    km: number;
+    min: number;
+  } | null>(null);
+  const [autoDrive, setAutoDrive] = useState(true);
+  const autoDriveRef = useRef(true);
+  const initialRealGpsRef = useRef<{ lat: number; lon: number } | null>(null);
+
+  useEffect(() => {
+    autoDriveRef.current = autoDrive;
+  }, [autoDrive]);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,7 +89,7 @@ export default function PartnerActiveRidePage() {
         if (data.booking) {
           const [pLon, pLat] = data.booking.pickupLocation.coordinates;
           if (data.booking.bookingStatus === "confirmed") {
-            setDriverCoords((prev) => prev || { lat: pLat + 0.0085, lon: pLon - 0.0075 });
+            setDriverCoords((prev) => prev || { lat: pLat + 0.0055, lon: pLon - 0.0045 });
           } else {
             setDriverCoords((prev) => prev || { lat: pLat, lon: pLon });
           }
@@ -117,6 +133,23 @@ export default function PartnerActiveRidePage() {
         (pos) => {
           const lat = pos.coords.latitude;
           const lon = pos.coords.longitude;
+          if (!initialRealGpsRef.current) {
+            initialRealGpsRef.current = { lat, lon };
+            // Do not snap away from test pickup route on first static desktop GPS reading
+            if (autoDriveRef.current) return;
+          } else {
+            const movedMeters = haversineMeters(
+              [initialRealGpsRef.current.lat, initialRealGpsRef.current.lon],
+              [lat, lon]
+            );
+            // If user changed GPS in Chrome DevTools Sensors or physically moved > 35m, yield to live GPS
+            if (movedMeters > 35 && autoDriveRef.current) {
+              setAutoDrive(false);
+              autoDriveRef.current = false;
+            }
+            if (autoDriveRef.current) return;
+          }
+
           setDriverCoords({ lat, lon });
           socket.emit("driver-location-update", {
             bookingId: booking._id,
@@ -145,6 +178,87 @@ export default function PartnerActiveRidePage() {
   const handleRouteUpdate = useCallback((km: number, min: number) => {
     setEtaInfo({ km, min });
   }, []);
+
+  const handleRouteLoaded = useCallback(
+    (
+      coords: [number, number][],
+      distanceKm: number,
+      etaMinutes: number,
+      phase: "confirmed" | "started"
+    ) => {
+      if (coords && coords.length >= 2) {
+        if (autoDriveRef.current) {
+          setDriverCoords({ lat: coords[0][0], lon: coords[0][1] });
+        }
+        setActiveRoute({ phase, coords, km: distanceKm, min: etaMinutes });
+        setEtaInfo({ km: distanceKm, min: etaMinutes });
+      }
+    },
+    []
+  );
+
+  // Smooth Auto-Drive along loaded OSRM/Geoapify road route and stream to Customer
+  useEffect(() => {
+    if (!booking?._id || !autoDrive) return;
+    if (booking.bookingStatus !== "confirmed" && booking.bookingStatus !== "started") {
+      return;
+    }
+
+    const expectedPhase =
+      booking.bookingStatus === "started" ? "started" : "confirmed";
+    if (!activeRoute || activeRoute.phase !== expectedPhase || activeRoute.coords.length < 2) {
+      return;
+    }
+
+    const waypoints = resampleRoute(
+      activeRoute.coords,
+      expectedPhase === "started" ? 40 : 34
+    );
+    const totalSteps = waypoints.length;
+    const baseKm = activeRoute.km || 1.5;
+    const baseMin = activeRoute.min || 4;
+    const socket = getSocket();
+
+    let currentIndex = 0;
+
+    const interval = setInterval(() => {
+      if (!autoDriveRef.current) {
+        clearInterval(interval);
+        return;
+      }
+
+      currentIndex++;
+      if (currentIndex >= totalSteps) {
+        const endPt = waypoints[totalSteps - 1];
+        setDriverCoords({ lat: endPt[0], lon: endPt[1] });
+        setEtaInfo({ km: 0, min: 0 });
+        socket.emit("driver-location-update", {
+          bookingId: booking._id,
+          latitude: endPt[0],
+          longitude: endPt[1],
+        });
+        clearInterval(interval);
+        return;
+      }
+
+      const point = waypoints[currentIndex];
+      setDriverCoords({ lat: point[0], lon: point[1] });
+      socket.emit("driver-location-update", {
+        bookingId: booking._id,
+        latitude: point[0],
+        longitude: point[1],
+      });
+
+      const progress = currentIndex / (totalSteps - 1);
+      const remaining = Math.max(0, 1 - progress);
+      setEtaInfo({
+        km: Number((baseKm * remaining).toFixed(1)),
+        min: Math.max(1, Math.round(baseMin * remaining)),
+      });
+    }, 650);
+
+    return () => clearInterval(interval);
+  }, [booking?._id, booking?.bookingStatus, activeRoute, autoDrive]);
 
   const handleSendPickupOtp = async () => {
     if (!booking) return;
@@ -175,6 +289,11 @@ export default function PartnerActiveRidePage() {
         `/api/partner/ride/${booking._id}/verify-pickup-otp`,
         { otp: otpInput }
       );
+      if (autoDriveRef.current && booking.pickupLocation?.coordinates?.length === 2) {
+        const [pLon, pLat] = booking.pickupLocation.coordinates;
+        setDriverCoords({ lat: pLat, lon: pLon });
+      }
+      setActiveRoute((prev) => (prev?.phase === "started" ? prev : null));
       setBooking((prev) =>
         prev ? { ...prev, bookingStatus: data.booking.bookingStatus } : prev
       );
@@ -320,11 +439,33 @@ export default function PartnerActiveRidePage() {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full clay-pale-sage px-3 py-1 text-xs font-bold uppercase">
-            {booking.bookingStatus === "confirmed"
-              ? "Heading to Pickup"
-              : "Trip in Progress"}
-          </span>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 rounded-full clay-pale-sage px-3 py-1 text-xs font-bold uppercase">
+              {booking.bookingStatus === "confirmed"
+                ? "Heading to Pickup"
+                : "Trip in Progress"}
+            </span>
+            <button
+              type="button"
+              onClick={() => setAutoDrive((v) => !v)}
+              title="Toggle automatic road driving simulation (pauses automatically if GPS Sensors change)"
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                autoDrive
+                  ? "clay-sage"
+                  : "clay-pill text-[#555b57]"
+              }`}
+            >
+              {autoDrive ? (
+                <>
+                  <Pause className="h-3 w-3" /> Auto-Drive ON
+                </>
+              ) : (
+                <>
+                  <Play className="h-3 w-3" /> Auto-Drive OFF
+                </>
+              )}
+            </button>
+          </div>
           <h2 className="text-xl font-extrabold text-[#262b29] mt-2">
             {booking.user?.name || "Customer"}
           </h2>
@@ -481,9 +622,9 @@ export default function PartnerActiveRidePage() {
     <div className="h-screen w-screen overflow-hidden bg-[#d2d0ca] text-[#262b29] relative">
       <Nav />
 
-      <div className="h-full w-full pt-16 lg:grid lg:grid-cols-12">
+      <div className="h-full w-full lg:grid lg:grid-cols-12">
         {/* Desktop Side Panel */}
-        <aside className="hidden lg:block lg:col-span-4 h-full overflow-y-auto bg-[#eceae3] border-r border-[#c3c0b7] p-6">
+        <aside className="hidden lg:block lg:col-span-4 h-full overflow-y-auto bg-[#eceae3] border-r border-[#c3c0b7] px-6 pb-6 pt-24">
           {PanelContent}
         </aside>
 
@@ -500,6 +641,7 @@ export default function PartnerActiveRidePage() {
             pickupAddress={booking.pickupAddress}
             dropAddress={booking.dropAddress}
             onRouteUpdate={handleRouteUpdate}
+            onRouteLoaded={handleRouteLoaded}
           />
         </div>
       </div>
