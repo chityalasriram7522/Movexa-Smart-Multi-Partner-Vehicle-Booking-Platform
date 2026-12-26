@@ -151,3 +151,26 @@ export function splitRemainingRoute(
   const remaining: LatLonPoint[] = [driverPos, ...coords.slice(bestIdx + 1)];
   return { remaining, segmentIndex: bestIdx };
 }
+
+/**
+ * Computes minimum distance in meters from [lat, lon] to any segment of coords.
+ * Used to detect when a live GPS update (e.g. DevTools Sensors) moves off-route.
+ */
+export function minDistanceToRouteMeters(
+  coords: LatLonPoint[],
+  lat: number,
+  lon: number
+): number {
+  if (coords.length === 0) return Infinity;
+  const p: LatLonPoint = [lat, lon];
+  if (coords.length === 1) return haversineMeters(p, coords[0]);
+
+  let minDist = Infinity;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const proj = projectPointOnSegment(p, coords[i], coords[i + 1]);
+    if (proj.distMeters < minDist) {
+      minDist = proj.distMeters;
+    }
+  }
+  return minDist;
+}

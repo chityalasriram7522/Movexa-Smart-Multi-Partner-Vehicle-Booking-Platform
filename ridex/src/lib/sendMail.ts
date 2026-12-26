@@ -8,11 +8,11 @@ interface SendMailParams {
 }
 
 export async function sendMail({ to, subject, html, text }: SendMailParams) {
-  const user = process.env.GMAIL_USER;
-  const pass = process.env.GMAIL_PASS;
+  const user = process.env.GMAIL_USER || process.env.EMAIL_USER;
+  const pass = process.env.GMAIL_PASS || process.env.EMAIL_PASS;
 
   if (!user || !pass) {
-    console.warn("GMAIL_USER or GMAIL_PASS not configured; skipping email to", to);
+    console.warn("GMAIL_USER/EMAIL_USER or GMAIL_PASS/EMAIL_PASS not configured; skipping email to", to);
     return { skipped: true };
   }
 

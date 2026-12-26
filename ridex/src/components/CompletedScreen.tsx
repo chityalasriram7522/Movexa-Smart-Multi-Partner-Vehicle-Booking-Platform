@@ -1,9 +1,16 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
+import axios from "axios";
 import { motion } from "motion/react";
-import { CheckCircle2, MapPin, Navigation, IndianRupee } from "lucide-react";
+import {
+  CheckCircle2,
+  MapPin,
+  Navigation,
+  IndianRupee,
+  Star,
+} from "lucide-react";
 
 interface CompletedScreenProps {
   role: "user" | "driver";
@@ -11,6 +18,8 @@ interface CompletedScreenProps {
   dropAddress: string;
   fare: number;
   partnerAmount?: number;
+  bookingId?: string;
+  initialRating?: number;
 }
 
 export default function CompletedScreen({
@@ -19,7 +28,38 @@ export default function CompletedScreen({
   dropAddress,
   fare,
   partnerAmount,
+  bookingId,
+  initialRating,
 }: CompletedScreenProps) {
+  const [selectedRating, setSelectedRating] = useState<number>(
+    initialRating || 0
+  );
+  const [hoverRating, setHoverRating] = useState<number>(0);
+  const [submittingRating, setSubmittingRating] = useState(false);
+  const [ratingSaved, setRatingSaved] = useState<boolean>(
+    Boolean(initialRating)
+  );
+  const [ratingError, setRatingError] = useState("");
+
+  const handleSubmitRating = async (value: number) => {
+    if (!bookingId || submittingRating || ratingSaved) return;
+    setSelectedRating(value);
+    setSubmittingRating(true);
+    setRatingError("");
+    try {
+      await axios.post(`/api/booking/${bookingId}/rate`, { rating: value });
+      setRatingSaved(true);
+    } catch (err: unknown) {
+      if (axios.isAxiosError(err)) {
+        setRatingError(err.response?.data?.message || "Failed to save rating");
+      } else {
+        setRatingError("Failed to save rating");
+      }
+    } finally {
+      setSubmittingRating(false);
+    }
+  };
+
   return (
     <div className="min-h-[80vh] flex items-center justify-center px-4 py-12">
       <motion.div
@@ -32,13 +72,16 @@ export default function CompletedScreen({
         </div>
 
         <div>
-          <h2 className="text-2xl font-extrabold text-[#262b29]">
-            Ride Completed!
+          <p className="text-[11px] font-extrabold uppercase tracking-widest text-[#5c7c6d]">
+            Trip Complete
+          </p>
+          <h2 className="text-2xl font-extrabold text-[#262b29] mt-1">
+            {role === "driver" ? "Ride Completed!" : "You've Arrived!"}
           </h2>
           <p className="text-sm text-[#555b57] mt-1">
             {role === "driver"
               ? "Great job! Your earnings have been recorded."
-              : "Thank you for riding with Movexa."}
+              : "Thank you for riding with us."}
           </p>
         </div>
 
@@ -70,6 +113,50 @@ export default function CompletedScreen({
               : Math.round(fare)}
           </span>
         </div>
+
+        {role === "user" && bookingId && (
+          <div className="rounded-2xl clay-well p-4 space-y-2.5">
+            <p className="text-xs font-bold text-[#262b29]">
+              {ratingSaved
+                ? `Thank you for rating ${selectedRating}/5!`
+                : "How was your experience?"}
+            </p>
+            <div className="flex items-center justify-center gap-2">
+              {[1, 2, 3, 4, 5].map((star) => {
+                const active = star <= (hoverRating || selectedRating);
+                return (
+                  <button
+                    key={star}
+                    type="button"
+                    disabled={submittingRating || ratingSaved}
+                    onMouseEnter={() => !ratingSaved && setHoverRating(star)}
+                    onMouseLeave={() => setHoverRating(0)}
+                    onClick={() => handleSubmitRating(star)}
+                    aria-label={`Rate ${star} stars`}
+                    className={`p-1.5 rounded-xl transition ${
+                      ratingSaved
+                        ? "cursor-default"
+                        : "hover:scale-115 active:scale-95 cursor-pointer"
+                    }`}
+                  >
+                    <Star
+                      className={`h-7 w-7 transition-colors ${
+                        active
+                          ? "fill-amber-400 text-amber-500 drop-shadow-sm"
+                          : "text-[#8d948f]"
+                      }`}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+            {ratingError && (
+              <p className="text-[11px] font-semibold text-[#8a3f37]">
+                {ratingError}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-col sm:flex-row gap-3">
           <Link

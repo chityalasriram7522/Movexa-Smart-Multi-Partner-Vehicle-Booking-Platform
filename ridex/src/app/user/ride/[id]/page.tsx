@@ -71,6 +71,7 @@ interface RideBookingDetails {
   dropOtp?: string;
   distanceKm?: number;
   durationMin?: number;
+  rating?: number;
   driver?: {
     name: string;
     location?: { coordinates: [number, number] };
@@ -787,6 +788,8 @@ export default function UserLiveRidePage() {
             pickupAddress={booking.pickupAddress}
             dropAddress={booking.dropAddress}
             fare={booking.fare}
+            bookingId={booking._id}
+            initialRating={booking.rating}
           />
         </div>
       </div>

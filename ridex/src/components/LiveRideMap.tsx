@@ -15,6 +15,7 @@ import { Plus, Minus } from "lucide-react";
 import {
   haversineMeters,
   LatLonPoint,
+  minDistanceToRouteMeters,
   splitRemainingRoute,
 } from "@/lib/routeUtils";
 
@@ -180,8 +181,10 @@ export default function LiveRideMap({
     onRouteLoadedRef.current = onRouteLoaded;
   }, [onRouteUpdate, onRouteLoaded]);
 
-  // Tracks the loaded route key so driver movement updates don't spam route reloads
+  // Tracks the loaded route key and last fetch timestamp so DevTools/GPS jumps recalculate cleanly
   const loadedPhaseRef = useRef<string>("");
+  const loadedCoordsRef = useRef<LatLonPoint[]>([]);
+  const lastFetchTimeRef = useRef<number>(0);
 
   useEffect(() => {
     const observer = new MutationObserver(() => {
@@ -272,43 +275,54 @@ export default function LiveRideMap({
 
   useEffect(() => {
     const phaseKey = isStarted
-      ? `started:${pickupLat.toFixed(5)},${pickupLon.toFixed(5)}:${dropLat.toFixed(5)},${dropLon.toFixed(5)}`
+      ? `started:${dropLat.toFixed(5)},${dropLon.toFixed(5)}`
       : `confirmed:${pickupLat.toFixed(5)},${pickupLon.toFixed(5)}`;
 
-    // For confirmed arrival, check if driver coordinates are currently equal to pickup
-    const sameAsPickup =
-      !isStarted &&
-      haversineMeters([driverLat, driverLon], [pickupLat, pickupLon]) < 15;
-    const currentLoadKey = sameAsPickup ? `${phaseKey}:zero` : phaseKey;
+    // Check if driver coordinates are currently equal to target
+    const targetLat = isStarted ? dropLat : pickupLat;
+    const targetLon = isStarted ? dropLon : pickupLon;
+    const sameAsTarget =
+      haversineMeters([driverLat, driverLon], [targetLat, targetLon]) < 15;
+    const currentLoadKey = sameAsTarget ? `${phaseKey}:zero` : phaseKey;
 
-    // Avoid redundant fetches while driver animates within the same phase
-    if (
+    const alreadyLoadedPhase =
       loadedPhaseRef.current === phaseKey ||
-      loadedPhaseRef.current === currentLoadKey
-    ) {
-      return;
+      loadedPhaseRef.current === currentLoadKey;
+
+    if (alreadyLoadedPhase) {
+      // Recalculate automatically if live GPS (e.g. Chrome DevTools Sensors) shifts > 80m off-route
+      const offRouteMeters =
+        loadedCoordsRef.current.length >= 2
+          ? minDistanceToRouteMeters(
+              loadedCoordsRef.current,
+              driverLat,
+              driverLon
+            )
+          : 0;
+      const cooldownOk = Date.now() - lastFetchTimeRef.current > 2000;
+      if (offRouteMeters <= 80 || !cooldownOk || sameAsTarget) {
+        return;
+      }
     }
 
     let cancelled = false;
     let finished = false;
+    const prevKey = loadedPhaseRef.current;
     loadedPhaseRef.current = currentLoadKey;
+    lastFetchTimeRef.current = Date.now();
 
     const loadRoute = async () => {
-      const originLat = isStarted ? pickupLat : driverLat;
-      const originLon = isStarted ? pickupLon : driverLon;
-      const destLat = isStarted ? dropLat : pickupLat;
-      const destLon = isStarted ? dropLon : pickupLon;
-
       const { coords, km, mins } = await fetchRoadRoute(
-        originLat,
-        originLon,
-        destLat,
-        destLon,
+        driverLat,
+        driverLon,
+        targetLat,
+        targetLon,
         geoapifyKey
       );
 
       if (!cancelled) {
         finished = true;
+        loadedCoordsRef.current = coords;
         setRouteCoords(coords);
         onRouteUpdateRef.current?.(km, mins);
         onRouteLoadedRef.current?.(coords, km, mins, phase);
@@ -319,7 +333,7 @@ export default function LiveRideMap({
     return () => {
       cancelled = true;
       if (!finished && loadedPhaseRef.current === currentLoadKey) {
-        loadedPhaseRef.current = "";
+        loadedPhaseRef.current = prevKey;
       }
     };
   }, [
