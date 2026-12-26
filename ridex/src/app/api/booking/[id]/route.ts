@@ -78,8 +78,7 @@ export async function GET(
       } | null;
       const isFleet =
         driverObj?.email === "fleet@movexa.com" ||
-        driverObj?.name?.toLowerCase().includes("fleet") ||
-        Date.now() - new Date(booking.createdAt).getTime() > 3000;
+        driverObj?.name?.toLowerCase().includes("fleet");
 
       if (isFleet) {
         booking.bookingStatus = "awaiting_payment";

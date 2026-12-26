@@ -12,6 +12,7 @@ import {
   Loader2,
 } from "lucide-react";
 import Nav from "@/components/Nav";
+import { getSocket } from "@/lib/socket";
 
 const STATUS_FILTERS = [
   "all",
@@ -50,19 +51,34 @@ export default function PartnerBookingsPage() {
 
   useEffect(() => {
     let cancelled = false;
-    axios
-      .get(`/api/partner/bookings?status=${filter}`)
-      .then(({ data }) => {
-        if (!cancelled) setBookings(data.bookings || []);
-      })
-      .catch(() => {
-        if (!cancelled) setBookings([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    const fetchBookings = () => {
+      axios
+        .get(`/api/partner/bookings?status=${filter}`)
+        .then(({ data }) => {
+          if (!cancelled) setBookings(data.bookings || []);
+        })
+        .catch(() => {
+          if (!cancelled) setBookings([]);
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    };
+
+    fetchBookings();
+    const poll = setInterval(fetchBookings, 4000);
+
+    const socket = getSocket();
+    socket.on("booking-confirmed", fetchBookings);
+    socket.on("new-booking", fetchBookings);
+    socket.on("cancel-booking", fetchBookings);
+
     return () => {
       cancelled = true;
+      clearInterval(poll);
+      socket.off("booking-confirmed", fetchBookings);
+      socket.off("new-booking", fetchBookings);
+      socket.off("cancel-booking", fetchBookings);
     };
   }, [filter]);
 

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import axios from "axios";
 import {
   CheckCircle2,
@@ -13,6 +14,11 @@ import {
   Navigation,
   ClipboardList,
   Radio,
+  MapPin,
+  IndianRupee,
+  Check,
+  X,
+  Loader2,
 } from "lucide-react";
 import Nav from "./Nav";
 import PartnerEarning from "./PartnerEarning";
@@ -47,6 +53,23 @@ interface PartnerStatusPayload {
   } | null;
 }
 
+interface IncomingRideRequest {
+  _id: string;
+  pickupAddress: string;
+  dropAddress: string;
+  fare: number;
+  createdAt: string;
+  user?: {
+    name: string;
+    mobileNumber?: string;
+  };
+  vehicle?: {
+    type: string;
+    vehicleModel: string;
+    number: string;
+  };
+}
+
 const ONBOARDING_STEPS = [
   { step: 1, label: "Vehicle Info", href: "/partner/onboarding/vehicle" },
   { step: 2, label: "Documents", href: "/partner/onboarding/documents" },
@@ -59,11 +82,25 @@ const ONBOARDING_STEPS = [
 ];
 
 export default function PartnerDashboard() {
+  const router = useRouter();
   const [statusData, setStatusData] = useState<PartnerStatusPayload | null>(
     null
   );
   const [loading, setLoading] = useState(true);
   const [joinedKyc, setJoinedKyc] = useState(false);
+  const [pendingRequests, setPendingRequests] = useState<IncomingRideRequest[]>(
+    []
+  );
+  const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
+
+  const loadPendingRequests = useCallback(async () => {
+    try {
+      const { data } = await axios.get("/api/partner/requests");
+      setPendingRequests(Array.isArray(data.requests) ? data.requests : []);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -88,22 +125,71 @@ export default function PartnerDashboard() {
         if (!cancelled) setLoading(false);
       });
 
+    axios
+      .get("/api/partner/requests")
+      .then(({ data }) => {
+        if (!cancelled) {
+          setPendingRequests(Array.isArray(data.requests) ? data.requests : []);
+        }
+      })
+      .catch(() => {});
+    const poll = setInterval(loadPendingRequests, 4000);
+
     const socket = getSocket();
     const refresh = () => loadStatus();
+    const onNewBooking = (booking: IncomingRideRequest) => {
+      setPendingRequests((prev) => {
+        if (prev.some((r) => r._id === booking._id)) return prev;
+        return [booking, ...prev];
+      });
+    };
+    const onCancelBooking = ({ bookingId }: { bookingId: string }) => {
+      setPendingRequests((prev) => prev.filter((r) => r._id !== bookingId));
+    };
 
     socket.on("kyc-started", refresh);
     socket.on("kyc-approved", refresh);
     socket.on("kyc-rejected", refresh);
     socket.on("partner-status-update", refresh);
+    socket.on("new-booking", onNewBooking);
+    socket.on("cancel-booking", onCancelBooking);
 
     return () => {
       cancelled = true;
+      clearInterval(poll);
       socket.off("kyc-started", refresh);
       socket.off("kyc-approved", refresh);
       socket.off("kyc-rejected", refresh);
       socket.off("partner-status-update", refresh);
+      socket.off("new-booking", onNewBooking);
+      socket.off("cancel-booking", onCancelBooking);
     };
-  }, [loadStatus]);
+  }, [loadStatus, loadPendingRequests]);
+
+  const handleAcceptRequest = async (id: string) => {
+    setBusyRequestId(id);
+    try {
+      await axios.post(`/api/partner/requests/${id}/accept`);
+      setPendingRequests((prev) => prev.filter((r) => r._id !== id));
+      router.push("/partner/bookings");
+    } catch {
+      await loadPendingRequests();
+    } finally {
+      setBusyRequestId(null);
+    }
+  };
+
+  const handleRejectRequest = async (id: string) => {
+    setBusyRequestId(id);
+    try {
+      await axios.post(`/api/partner/requests/${id}/reject`);
+      setPendingRequests((prev) => prev.filter((r) => r._id !== id));
+    } catch {
+      await loadPendingRequests();
+    } finally {
+      setBusyRequestId(null);
+    }
+  };
 
   const user = statusData?.user;
   const currentStep = user?.partnerOnboardingSteps ?? 0;
@@ -163,6 +249,11 @@ export default function PartnerDashboard() {
                   >
                     <Bell className="h-4 w-4" />
                     Pending Requests
+                    {pendingRequests.length > 0 && (
+                      <span className="ml-0.5 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-white text-[#262b29] px-1.5 text-[11px] font-extrabold">
+                        {pendingRequests.length}
+                      </span>
+                    )}
                   </Link>
                   <Link
                     href="/partner/active-ride"
@@ -181,6 +272,92 @@ export default function PartnerDashboard() {
                 </div>
               )}
             </div>
+
+            {/* Live Incoming Ride Requests Banner */}
+            {isLive && pendingRequests.length > 0 && (
+              <div className="rounded-3xl clay-card border-2 border-[#5c7c6d] p-6 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="h-3 w-3 rounded-full bg-emerald-500 animate-ping" />
+                    <h2 className="text-lg font-extrabold text-[#262b29]">
+                      Incoming Ride Request ({pendingRequests.length})
+                    </h2>
+                  </div>
+                  <Link
+                    href="/partner/pending-requests"
+                    className="text-xs font-bold text-[#5c7c6d] hover:underline"
+                  >
+                    View all requests
+                  </Link>
+                </div>
+
+                <div className="space-y-3">
+                  {pendingRequests.map((req) => (
+                    <div
+                      key={req._id}
+                      className="rounded-2xl clay-well p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-extrabold text-[#262b29]">
+                            {req.user?.name || "Customer"}
+                          </p>
+                          {req.user?.mobileNumber && (
+                            <p className="text-xs text-[#555b57]">
+                              {req.user.mobileNumber}
+                            </p>
+                          )}
+                        </div>
+                        <span className="rounded-xl clay-sage px-3 py-1.5 text-sm font-extrabold flex items-center">
+                          <IndianRupee className="h-3.5 w-3.5" />
+                          {req.fare}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        <div className="flex items-start gap-2">
+                          <MapPin className="h-4 w-4 text-[#5c7c6d] shrink-0 mt-0.5" />
+                          <p className="text-[#262b29] font-medium">
+                            {req.pickupAddress}
+                          </p>
+                        </div>
+                        <div className="flex items-start gap-2">
+                          <Navigation className="h-4 w-4 text-[#687c85] shrink-0 mt-0.5" />
+                          <p className="text-[#262b29] font-medium">
+                            {req.dropAddress}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => handleRejectRequest(req._id)}
+                          disabled={busyRequestId === req._id}
+                          className="flex-1 rounded-xl clay-pill py-2.5 text-xs font-bold text-[#8a3f37] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <X className="h-4 w-4" />
+                          Reject
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAcceptRequest(req._id)}
+                          disabled={busyRequestId === req._id}
+                          className="flex-1 rounded-xl clay-sage py-2.5 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          {busyRequestId === req._id ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Check className="h-4 w-4" />
+                          )}
+                          Accept Ride
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Rejection Alert */}
             {(statusData?.docs?.status === "rejected" ||

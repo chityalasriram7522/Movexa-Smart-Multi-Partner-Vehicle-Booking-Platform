@@ -81,12 +81,16 @@ export default function PartnerPendingRequestsPage() {
     socket.on("new-booking", onNewBooking);
     socket.on("cancel-booking", onCancelBooking);
 
+    // Poll every 4s as backup in case a socket reconnect happened
+    const poll = setInterval(loadRequests, 4000);
+
     return () => {
       cancelled = true;
+      clearInterval(poll);
       socket.off("new-booking", onNewBooking);
       socket.off("cancel-booking", onCancelBooking);
     };
-  }, []);
+  }, [loadRequests]);
 
   const handleAccept = async (id: string) => {
     setBusyId(id);
