@@ -172,6 +172,7 @@ export default function UserLiveRidePage() {
   } | null>(null);
   const hasLiveSocketGpsRef = useRef(false);
   const bookingRef = useRef<RideBookingDetails | null>(null);
+  const [pickupOtpUnlocked, setPickupOtpUnlocked] = useState(false);
   const [destinationReached, setDestinationReached] = useState(false);
   const chimePlayedRef = useRef(false);
   const [settlingPayment, setSettlingPayment] = useState<"cash" | "online" | null>(null);
@@ -421,25 +422,26 @@ export default function UserLiveRidePage() {
         if (cancelled) return;
         const b: RideBookingDetails = data.booking;
         setBooking(b);
-        if (
-          b?.driver?.location?.coordinates?.length === 2 &&
-          (b.driver.location.coordinates[0] !== b.pickupLocation.coordinates[0] ||
-            b.driver.location.coordinates[1] !== b.pickupLocation.coordinates[1])
-        ) {
-          setDriverCoords({
-            lat: b.driver.location.coordinates[1],
-            lon: b.driver.location.coordinates[0],
-          });
-        } else if (b?.pickupLocation?.coordinates?.length === 2) {
+        if (b?.pickupLocation?.coordinates?.length === 2) {
           const [pLon, pLat] = b.pickupLocation.coordinates;
           if (b.bookingStatus === "started") {
             setDriverCoords({ lat: pLat, lon: pLon });
           } else {
-            // Driver is arriving: spawn nearby on approach road so Driver & Pickup do NOT overlap!
-            setDriverCoords({
-              lat: pLat + 0.0055,
-              lon: pLon - 0.0045,
-            });
+            const loc = b?.driver?.location?.coordinates;
+            const distFromPickup =
+              loc?.length === 2
+                ? haversineMeters([loc[1], loc[0]], [pLat, pLon])
+                : Infinity;
+            // Only use stored driver location if it's nearby (within 15km) and not already on top of pickup
+            if (loc?.length === 2 && distFromPickup > 100 && distFromPickup <= 15000) {
+              setDriverCoords({ lat: loc[1], lon: loc[0] });
+            } else {
+              // Driver is arriving: spawn nearby on approach road so Driver & Pickup do NOT overlap!
+              setDriverCoords({
+                lat: pLat + 0.0055,
+                lon: pLon - 0.0045,
+              });
+            }
           }
         }
       })
@@ -496,11 +498,7 @@ export default function UserLiveRidePage() {
       if (id === bookingId) {
         setActiveRoute((prev) => (prev?.phase === "started" ? prev : null));
         setBooking((prev) => {
-          if (
-            prev &&
-            !hasLiveSocketGpsRef.current &&
-            prev.pickupLocation?.coordinates?.length === 2
-          ) {
+          if (prev && prev.pickupLocation?.coordinates?.length === 2) {
             const [pLon, pLat] = prev.pickupLocation.coordinates;
             setDriverCoords({ lat: pLat, lon: pLon });
           }
@@ -544,6 +542,9 @@ export default function UserLiveRidePage() {
       type: "pickup" | "drop";
       otp: string;
     }) => {
+      if (type === "pickup") {
+        setPickupOtpUnlocked(true);
+      }
       setBooking((prev) =>
         prev
           ? {
@@ -829,11 +830,9 @@ export default function UserLiveRidePage() {
 
   const isDriverNearPickup =
     driverCoords && booking.bookingStatus === "confirmed"
-      ? Math.sqrt(
-          Math.pow(pickupLat - driverCoords.lat, 2) +
-            Math.pow(pickupLon - driverCoords.lon, 2)
-        ) < 0.0006
+      ? haversineMeters([driverCoords.lat, driverCoords.lon], [pickupLat, pickupLon]) <= 100
       : false;
+  const canShowPickupOtp = isDriverNearPickup || pickupOtpUnlocked;
 
   return (
     <div className="min-h-screen bg-[#d2d0ca] text-[#262b29] flex flex-col">
@@ -1104,8 +1103,24 @@ export default function UserLiveRidePage() {
               </div>
             )}
 
-            {/* Live Verification OTP Banner (Pickup & Drop) */}
-            {((booking.bookingStatus === "confirmed" && booking.pickupOtp) ||
+            {/* Live Verification OTP Banner (Pickup unlocks at Pickup arrival, Drop during trip) */}
+            {booking.bookingStatus === "confirmed" && !canShowPickupOtp && (
+              <div className="rounded-2xl clay-well p-3 flex items-center justify-between gap-3 shrink-0 mt-2.5 border border-[#5c7c6d]/25">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-[#5c7c6d] shrink-0" />
+                  <div>
+                    <p className="text-xs font-extrabold text-[#262b29]">
+                      Driver Heading to Pickup Point
+                    </p>
+                    <p className="text-[11px] text-[#555b57]">
+                      Your 4-digit Pickup OTP will unlock as soon as the driver reaches your pickup location.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {((booking.bookingStatus === "confirmed" && canShowPickupOtp && booking.pickupOtp) ||
               (booking.bookingStatus === "started" && booking.dropOtp)) && (
               <div className="rounded-2xl clay-card p-3 flex items-center justify-between gap-3 shrink-0 mt-2.5 shadow-sm border border-[#5c7c6d]/40 bg-[#dedcd5]">
                 <div>
@@ -1158,7 +1173,7 @@ export default function UserLiveRidePage() {
                     <button
                       type="button"
                       onClick={handleVerifyPickupOtp}
-                      disabled={verifyingOtp}
+                      disabled={verifyingOtp || !canShowPickupOtp}
                       className="w-full rounded-xl clay-sage px-3 py-2 text-xs font-bold text-white transition hover:scale-[1.01] active:scale-98 flex items-center justify-center gap-2 cursor-pointer shadow-sm disabled:opacity-50"
                     >
                       {verifyingOtp ? (
@@ -1166,9 +1181,9 @@ export default function UserLiveRidePage() {
                       ) : (
                         <CheckCircle2 className="h-3.5 w-3.5" />
                       )}
-                      {isDriverNearPickup
+                      {canShowPickupOtp
                         ? `Driver Arrived at Pickup! Start Ride (Verify PIN ${booking.pickupOtp})`
-                        : `Start Ride (Driver verifies PIN ${booking.pickupOtp})`}
+                        : "Waiting for Driver to Arrive at Pickup..."}
                     </button>
                     {verifyNotice && (
                       <p className="text-[11px] text-[#8a3f37] font-semibold">{verifyNotice}</p>

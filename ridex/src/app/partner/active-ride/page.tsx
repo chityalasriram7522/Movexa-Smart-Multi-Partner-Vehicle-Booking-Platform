@@ -19,6 +19,7 @@ import {
   XCircle,
   Play,
   Pause,
+  FastForward,
 } from "lucide-react";
 import Nav from "@/components/Nav";
 import RideChat from "@/components/RideChat";
@@ -435,6 +436,40 @@ export default function PartnerActiveRidePage() {
   const currentLat = driverCoords?.lat ?? pickupLat;
   const currentLon = driverCoords?.lon ?? pickupLon;
 
+  const distToPickupMeters = haversineMeters(
+    [currentLat, currentLon],
+    [pickupLat, pickupLon]
+  );
+  const isAtPickup =
+    booking.bookingStatus === "confirmed" && distToPickupMeters <= 90;
+
+  const distToDropMeters = haversineMeters(
+    [currentLat, currentLon],
+    [dropLat, dropLon]
+  );
+  const isAtDrop =
+    booking.bookingStatus === "started" && distToDropMeters <= 90;
+
+  const handleSkipToPickup = () => {
+    setDriverCoords({ lat: pickupLat, lon: pickupLon });
+    setEtaInfo({ km: 0, min: 0 });
+    getSocket().emit("driver-location-update", {
+      bookingId: booking._id,
+      latitude: pickupLat,
+      longitude: pickupLon,
+    });
+  };
+
+  const handleSkipToDrop = () => {
+    setDriverCoords({ lat: dropLat, lon: dropLon });
+    setEtaInfo({ km: 0, min: 0 });
+    getSocket().emit("driver-location-update", {
+      bookingId: booking._id,
+      latitude: dropLat,
+      longitude: dropLon,
+    });
+  };
+
   const PanelContent = (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
@@ -442,8 +477,12 @@ export default function PartnerActiveRidePage() {
           <div className="flex items-center gap-2 flex-wrap">
             <span className="inline-flex items-center gap-1.5 rounded-full clay-pale-sage px-3 py-1 text-xs font-bold uppercase">
               {booking.bookingStatus === "confirmed"
-                ? "Heading to Pickup"
-                : "Trip in Progress"}
+                ? isAtPickup
+                  ? "Arrived at Pickup ✓"
+                  : "Heading to Pickup"
+                : isAtDrop
+                  ? "Arrived at Drop ✓"
+                  : "Trip in Progress"}
             </span>
             <button
               type="button"
@@ -534,8 +573,37 @@ export default function PartnerActiveRidePage() {
       )}
 
       {/* OTP Verification Flow */}
-      {booking.bookingStatus === "confirmed" && (
+      {booking.bookingStatus === "confirmed" && !isAtPickup && (
+        <div className="rounded-2xl clay-well border border-[#c3c0b7] p-3.5 space-y-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-[#262b29] flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-amber-500 animate-ping" />
+              Drive to Customer Pickup First
+            </span>
+            <span className="font-mono text-[11px] font-bold text-[#5c7c6d]">
+              {Math.round(distToPickupMeters)}m away
+            </span>
+          </div>
+          <p className="text-[11px] text-[#555b57]">
+            Reach the customer&apos;s pickup location before asking for their Pickup OTP to start the trip.
+          </p>
+          <button
+            type="button"
+            onClick={handleSkipToPickup}
+            className="w-full rounded-xl clay-pill px-3 py-2 text-xs font-bold text-[#262b29] flex items-center justify-center gap-1.5 hover:scale-[1.01] transition cursor-pointer"
+          >
+            <FastForward className="h-3.5 w-3.5 text-[#5c7c6d]" />
+            Skip to Customer Pickup Point
+          </button>
+        </div>
+      )}
+
+      {booking.bookingStatus === "confirmed" && isAtPickup && (
         <form onSubmit={handleVerifyPickupOtp} className="space-y-2.5">
+          <div className="rounded-xl bg-[#d7e2da] border border-[#5c7c6d]/40 px-3 py-2 text-[11px] font-bold text-[#3b5748] flex items-center gap-1.5">
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            At Customer Pickup Point! Collect 4-digit OTP from customer to start trip.
+          </div>
           <div className="flex gap-2">
             <div className="relative flex-1">
               <KeyRound className="absolute left-3 top-3 h-4 w-4 text-[#666c68]" />
@@ -574,6 +642,21 @@ export default function PartnerActiveRidePage() {
 
       {booking.bookingStatus === "started" && (
         <form onSubmit={handleVerifyDropOtp} className="space-y-2.5">
+          {!isAtDrop && (
+            <div className="flex items-center justify-between rounded-xl clay-well px-3 py-2 text-[11px]">
+              <span className="font-semibold text-[#555b57]">
+                {Math.round(distToDropMeters)}m from Drop Location
+              </span>
+              <button
+                type="button"
+                onClick={handleSkipToDrop}
+                className="font-bold text-[#5c7c6d] hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <FastForward className="h-3 w-3" />
+                Skip to Drop
+              </button>
+            </div>
+          )}
           <div className="flex gap-2">
             <div className="relative flex-1">
               <KeyRound className="absolute left-3 top-3 h-4 w-4 text-[#666c68]" />
