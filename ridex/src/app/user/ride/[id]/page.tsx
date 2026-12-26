@@ -173,6 +173,7 @@ export default function UserLiveRidePage() {
   const hasLiveSocketGpsRef = useRef(false);
   const bookingRef = useRef<RideBookingDetails | null>(null);
   const [pickupOtpUnlocked, setPickupOtpUnlocked] = useState(false);
+  const [dropOtpUnlocked, setDropOtpUnlocked] = useState(false);
   const [destinationReached, setDestinationReached] = useState(false);
   const chimePlayedRef = useRef(false);
   const [settlingPayment, setSettlingPayment] = useState<"cash" | "online" | null>(null);
@@ -494,7 +495,13 @@ export default function UserLiveRidePage() {
       }
     };
 
-    const onRideStarted = ({ bookingId: id }: { bookingId: string }) => {
+    const onRideStarted = ({
+      bookingId: id,
+      dropOtp,
+    }: {
+      bookingId: string;
+      dropOtp?: string;
+    }) => {
       if (id === bookingId) {
         hasLiveSocketGpsRef.current = false;
         setActiveRoute(null);
@@ -503,8 +510,23 @@ export default function UserLiveRidePage() {
             const [pLon, pLat] = prev.pickupLocation.coordinates;
             setDriverCoords({ lat: pLat, lon: pLon });
           }
-          return prev ? { ...prev, bookingStatus: "started" } : prev;
+          return prev
+            ? {
+                ...prev,
+                bookingStatus: "started",
+                ...(dropOtp ? { dropOtp } : {}),
+              }
+            : prev;
         });
+        // Ensure latest dropOtp is hydrated even if socket payload omitted it
+        if (!dropOtp) {
+          axios
+            .get(`/api/booking/${bookingId}`)
+            .then(({ data }) => {
+              if (data?.booking) setBooking(data.booking);
+            })
+            .catch(() => {});
+        }
       }
     };
 
@@ -545,6 +567,8 @@ export default function UserLiveRidePage() {
     }) => {
       if (type === "pickup") {
         setPickupOtpUnlocked(true);
+      } else if (type === "drop") {
+        setDropOtpUnlocked(true);
       }
       setBooking((prev) =>
         prev
@@ -835,6 +859,12 @@ export default function UserLiveRidePage() {
       : false;
   const canShowPickupOtp = isDriverNearPickup || pickupOtpUnlocked;
 
+  const isDriverNearDrop =
+    driverCoords && booking.bookingStatus === "started"
+      ? haversineMeters([driverCoords.lat, driverCoords.lon], [dropLat, dropLon]) <= 100
+      : false;
+  const canShowDropOtp = destinationReached || isDriverNearDrop || dropOtpUnlocked;
+
   return (
     <div className="min-h-screen bg-[#d2d0ca] text-[#262b29] flex flex-col">
       <Nav />
@@ -1104,7 +1134,7 @@ export default function UserLiveRidePage() {
               </div>
             )}
 
-            {/* Live Verification OTP Banner (Pickup unlocks at Pickup arrival, Drop during trip) */}
+            {/* Live Verification OTP Banner (Pickup unlocks at Pickup arrival, Drop unlocks at Drop arrival) */}
             {booking.bookingStatus === "confirmed" && !canShowPickupOtp && (
               <div className="rounded-2xl clay-well p-3 flex items-center justify-between gap-3 shrink-0 mt-2.5 border border-[#5c7c6d]/25">
                 <div className="flex items-center gap-2">
@@ -1121,8 +1151,24 @@ export default function UserLiveRidePage() {
               </div>
             )}
 
+            {booking.bookingStatus === "started" && !canShowDropOtp && (
+              <div className="rounded-2xl clay-well p-3 flex items-center justify-between gap-3 shrink-0 mt-2.5 border border-[#5c7c6d]/25">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-[#5c7c6d] shrink-0" />
+                  <div>
+                    <p className="text-xs font-extrabold text-[#262b29]">
+                      On Trip to Drop Location
+                    </p>
+                    <p className="text-[11px] text-[#555b57]">
+                      Your 4-digit Drop-Off OTP will show here as soon as you reach the dropping location.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {((booking.bookingStatus === "confirmed" && canShowPickupOtp && booking.pickupOtp) ||
-              (booking.bookingStatus === "started" && booking.dropOtp)) && (
+              (booking.bookingStatus === "started" && canShowDropOtp && booking.dropOtp)) && (
               <div className="rounded-2xl clay-card p-3 flex items-center justify-between gap-3 shrink-0 mt-2.5 shadow-sm border border-[#5c7c6d]/40 bg-[#dedcd5]">
                 <div>
                   <div className="flex items-center gap-1.5">

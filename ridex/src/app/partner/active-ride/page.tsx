@@ -630,23 +630,37 @@ export default function PartnerActiveRidePage() {
         </form>
       )}
 
-      {booking.bookingStatus === "started" && (
+      {booking.bookingStatus === "started" && !isAtDrop && (
+        <div className="rounded-2xl clay-well border border-[#c3c0b7] p-3.5 space-y-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-[#262b29] flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-ping" />
+              Driving to Drop Location
+            </span>
+            <span className="font-mono text-[11px] font-bold text-[#5c7c6d]">
+              {Math.round(distToDropMeters)}m away
+            </span>
+          </div>
+          <p className="text-[11px] text-[#555b57]">
+            Reach the customer&apos;s drop location to unlock Drop OTP completion.
+          </p>
+          <button
+            type="button"
+            onClick={handleSkipToDrop}
+            className="w-full rounded-xl clay-pill px-3 py-2 text-xs font-bold text-[#262b29] flex items-center justify-center gap-1.5 hover:scale-[1.01] transition cursor-pointer"
+          >
+            <FastForward className="h-3.5 w-3.5 text-[#5c7c6d]" />
+            Skip to Drop Location
+          </button>
+        </div>
+      )}
+
+      {booking.bookingStatus === "started" && isAtDrop && (
         <form onSubmit={handleVerifyDropOtp} className="space-y-2.5">
-          {!isAtDrop && (
-            <div className="flex items-center justify-between rounded-xl clay-well px-3 py-2 text-[11px]">
-              <span className="font-semibold text-[#555b57]">
-                {Math.round(distToDropMeters)}m from Drop Location
-              </span>
-              <button
-                type="button"
-                onClick={handleSkipToDrop}
-                className="font-bold text-[#5c7c6d] hover:underline flex items-center gap-1 cursor-pointer"
-              >
-                <FastForward className="h-3 w-3" />
-                Skip to Drop
-              </button>
-            </div>
-          )}
+          <div className="rounded-xl bg-[#d7e2da] border border-[#5c7c6d]/40 px-3 py-2 text-[11px] font-bold text-[#3b5748] flex items-center gap-1.5">
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            Arrived at Drop Location! Collect 4-digit Drop OTP from customer to complete ride.
+          </div>
           <div className="flex gap-2">
             <div className="relative flex-1">
               <KeyRound className="absolute left-3 top-3 h-4 w-4 text-[#666c68]" />
